@@ -102,6 +102,57 @@
       font-weight: 900;
     }
 
+    .user-tools {
+      display: grid;
+      grid-template-columns: minmax(130px, 1fr) auto auto;
+      gap: 8px;
+      align-items: center;
+      width: min(100%, 430px);
+    }
+
+    .nickname-input {
+      min-height: 46px;
+      padding: 10px 12px;
+      font-weight: 850;
+    }
+
+    .mini-btn {
+      min-height: 46px;
+      padding: 9px 12px;
+      border: 2px solid var(--ink);
+      border-radius: 8px;
+      background: #fff;
+      color: var(--ink);
+      font-weight: 950;
+      box-shadow: 3px 3px 0 rgba(29, 36, 51, 0.22);
+      white-space: nowrap;
+    }
+
+    .mini-btn.danger {
+      display: none;
+      background: #ffccd8;
+      color: #8a1830;
+    }
+
+    body.admin-mode .mini-btn.danger {
+      display: inline-block;
+    }
+
+    .admin-badge {
+      display: none;
+      padding: 8px 10px;
+      border: 2px solid var(--ink);
+      border-radius: 999px;
+      background: var(--yellow);
+      font-size: 13px;
+      font-weight: 950;
+      text-align: center;
+    }
+
+    body.admin-mode .admin-badge {
+      display: inline-block;
+    }
+
     .counter span {
       display: block;
       margin-top: 2px;
@@ -461,6 +512,14 @@
         width: 100%;
       }
 
+      .user-tools {
+        grid-template-columns: 1fr 1fr;
+      }
+
+      .nickname-input {
+        grid-column: 1 / -1;
+      }
+
       .brand {
         align-items: flex-start;
       }
@@ -500,6 +559,12 @@
       <div class="counter" aria-live="polite">
         누적 고민
         <span id="postCount">0</span>
+      </div>
+      <div class="user-tools">
+        <input class="nickname-input" id="nicknameInput" maxlength="16" placeholder="닉네임 입력" aria-label="닉네임" />
+        <button class="mini-btn" id="saveNickname" type="button">저장</button>
+        <button class="mini-btn danger" id="resetPosts" type="button">전체 초기화</button>
+        <span class="admin-badge">관리자</span>
       </div>
     </header>
 
@@ -546,6 +611,8 @@
   <script>
     const STORAGE_KEY = "mindTalkPosts.v1";
     const CLIENT_KEY = "mindTalkClientId.v1";
+    const NICKNAME_KEY = "mindTalkNickname.v1";
+    const ADMIN_NICKNAME = "admin";
     const categories = ["전체", "학업", "친구관계", "가족관계", "진로", "생활습관", "독서", "기타"];
     const categoryMeta = {
       "학업": { icon: "📚", color: "#e8f0ff" },
@@ -590,12 +657,16 @@
 
     let posts = loadPosts();
     const clientId = getClientId();
+    let nickname = getNickname();
     let activeFilter = "전체";
     const board = document.querySelector("#board");
     const form = document.querySelector("#worryForm");
     const postCount = document.querySelector("#postCount");
     const filters = document.querySelector("#filters");
     const toast = document.querySelector("#toast");
+    const nicknameInput = document.querySelector("#nicknameInput");
+    const saveNicknameButton = document.querySelector("#saveNickname");
+    const resetPostsButton = document.querySelector("#resetPosts");
 
     function loadPosts() {
       try {
@@ -616,6 +687,19 @@
         localStorage.setItem(CLIENT_KEY, value);
       }
       return value;
+    }
+
+    function getNickname() {
+      return localStorage.getItem(NICKNAME_KEY) || "";
+    }
+
+    function isAdmin() {
+      return nickname.trim().toLowerCase() === ADMIN_NICKNAME;
+    }
+
+    function updateUserMode() {
+      nicknameInput.value = nickname;
+      document.body.classList.toggle("admin-mode", isAdmin());
     }
 
     function escapeHTML(value) {
@@ -683,15 +767,17 @@
           </button>
         `;
         }).join("");
-        const deleteHTML = post.ownerId === clientId
+        const canDelete = isAdmin() || post.ownerId === clientId;
+        const deleteHTML = canDelete
           ? `<button class="delete" type="button" title="삭제" aria-label="삭제" data-action="delete" data-id="${post.id}">×</button>`
           : "";
+        const author = post.nickname || "익명";
 
         return `
           <article class="post" style="--accent: ${meta.color}">
             <div class="post-top">
               <span class="tag">${meta.icon} ${escapeHTML(post.category)}</span>
-              <span class="date">${escapeHTML(post.createdAt)}</span>
+              <span class="date">${escapeHTML(author)} · ${escapeHTML(post.createdAt)}</span>
             </div>
             <div class="post-body">
               <h3 class="post-title">${escapeHTML(post.title)}</h3>
@@ -720,12 +806,18 @@
       const title = document.querySelector("#title").value.trim();
       const content = document.querySelector("#content").value.trim();
       if (!title || !content) return;
+      if (!nickname.trim()) {
+        showToast("닉네임을 먼저 입력하고 저장해줘.");
+        nicknameInput.focus();
+        return;
+      }
 
       const post = {
         id: createId(),
         category,
         title,
         content,
+        nickname: nickname.trim(),
         advice: makeAdvice(category, title + content),
         comments: [],
         reactions: {},
@@ -752,6 +844,39 @@
       renderBoard();
     });
 
+    saveNicknameButton.addEventListener("click", () => {
+      const value = nicknameInput.value.trim();
+      if (!value) {
+        showToast("사용할 닉네임을 입력해줘.");
+        return;
+      }
+      nickname = value;
+      localStorage.setItem(NICKNAME_KEY, nickname);
+      updateUserMode();
+      renderBoard();
+      showToast(isAdmin() ? "관리자 모드가 켜졌어." : `${nickname} 닉네임으로 저장했어.`);
+    });
+
+    nicknameInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        saveNicknameButton.click();
+      }
+    });
+
+    resetPostsButton.addEventListener("click", () => {
+      if (!isAdmin()) {
+        showToast("관리자만 전체 초기화할 수 있어.");
+        return;
+      }
+      const ok = confirm("누적된 모든 고민과 댓글, 반응을 초기화할까?");
+      if (!ok) return;
+      posts = [];
+      savePosts();
+      renderBoard();
+      showToast("전체 글을 초기화했어.");
+    });
+
     board.addEventListener("click", (event) => {
       const button = event.target.closest("[data-action]");
       if (!button) return;
@@ -774,7 +899,7 @@
       }
 
       if (button.dataset.action === "delete") {
-        if (post.ownerId !== clientId) {
+        if (!isAdmin() && post.ownerId !== clientId) {
           showToast("내가 올린 고민만 삭제할 수 있어.");
           return;
         }
@@ -803,6 +928,7 @@
       showToast("응원 댓글이 추가됐어!");
     });
 
+    updateUserMode();
     renderBoard();
   </script>
 </body>
