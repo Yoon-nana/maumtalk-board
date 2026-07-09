@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>마음톡 고민게시판</title>
+  <title>우리반 고민쓰레드</title>
   <style>
     :root {
       --ink: #1d2433;
@@ -341,6 +341,16 @@
       background: #fff5cb;
     }
 
+    .emoji.used {
+      border-color: var(--ink);
+      background: #fff5cb;
+    }
+
+    .emoji:disabled {
+      cursor: default;
+      opacity: 0.72;
+    }
+
     .delete {
       width: 38px;
       height: 38px;
@@ -483,8 +493,8 @@
       <div class="brand">
         <div class="logo" aria-hidden="true">💬</div>
         <div>
-          <h1>마음톡</h1>
-          <p class="subtitle">고민을 올리면 해결 아이디어와 응원이 차곡차곡 쌓이는 우리반 고민게시판</p>
+          <h1>우리반 고민쓰레드</h1>
+          <p class="subtitle">친구의 고민을 놀리거나 비도덕적인 조언을 주지 않도록 조심해줘. 해결 아이디어와 따뜻한 응원만 남기는 공간이야.</p>
         </div>
       </div>
       <div class="counter" aria-live="polite">
@@ -535,6 +545,7 @@
 
   <script>
     const STORAGE_KEY = "mindTalkPosts.v1";
+    const CLIENT_KEY = "mindTalkClientId.v1";
     const categories = ["전체", "학업", "친구관계", "가족관계", "진로", "생활습관", "독서", "기타"];
     const categoryMeta = {
       "학업": { icon: "📚", color: "#e8f0ff" },
@@ -578,6 +589,7 @@
     };
 
     let posts = loadPosts();
+    const clientId = getClientId();
     let activeFilter = "전체";
     const board = document.querySelector("#board");
     const form = document.querySelector("#worryForm");
@@ -595,6 +607,15 @@
 
     function savePosts() {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(posts));
+    }
+
+    function getClientId() {
+      let value = localStorage.getItem(CLIENT_KEY);
+      if (!value) {
+        value = createId();
+        localStorage.setItem(CLIENT_KEY, value);
+      }
+      return value;
     }
 
     function escapeHTML(value) {
@@ -644,7 +665,7 @@
       renderFilters();
 
       if (!visiblePosts.length) {
-        board.innerHTML = `<div class="empty">아직 이 유형의 고민이 없어. 첫 번째 마음톡을 남겨봐!</div>`;
+        board.innerHTML = `<div class="empty">아직 이 유형의 고민이 없어. 첫 번째 고민쓰레드를 남겨봐!</div>`;
         return;
       }
 
@@ -653,11 +674,18 @@
         const commentHTML = post.comments.map((comment) => `
           <div class="comment">${escapeHTML(comment)}</div>
         `).join("");
-        const reactionHTML = reactions.map((emoji) => `
-          <button class="emoji" type="button" data-action="react" data-id="${post.id}" data-emoji="${emoji}">
+        const reactionHTML = reactions.map((emoji) => {
+          const reactedBy = post.reactedBy && post.reactedBy[emoji] ? post.reactedBy[emoji] : [];
+          const used = reactedBy.includes(clientId);
+          return `
+          <button class="emoji ${used ? "used" : ""}" type="button" data-action="react" data-id="${post.id}" data-emoji="${emoji}" ${used ? "disabled" : ""} title="${used ? "이미 누른 반응" : "반응 남기기"}">
             <span>${emoji}</span><span>${post.reactions[emoji] || 0}</span>
           </button>
-        `).join("");
+        `;
+        }).join("");
+        const deleteHTML = post.ownerId === clientId
+          ? `<button class="delete" type="button" title="삭제" aria-label="삭제" data-action="delete" data-id="${post.id}">×</button>`
+          : "";
 
         return `
           <article class="post" style="--accent: ${meta.color}">
@@ -669,7 +697,7 @@
               <h3 class="post-title">${escapeHTML(post.title)}</h3>
               <p class="post-text">${escapeHTML(post.content)}</p>
               <div class="comments">
-                <div class="advice"><strong>마음톡 상담</strong>${escapeHTML(post.advice)}</div>
+                <div class="advice"><strong>우리반 상담</strong>${escapeHTML(post.advice)}</div>
                 ${commentHTML}
               </div>
               <form class="comment-form" data-action="comment" data-id="${post.id}">
@@ -678,7 +706,7 @@
               </form>
               <div class="reaction-row">
                 <div class="emoji-set">${reactionHTML}</div>
-                <button class="delete" type="button" title="삭제" aria-label="삭제" data-action="delete" data-id="${post.id}">×</button>
+                ${deleteHTML}
               </div>
             </div>
           </article>
@@ -701,6 +729,8 @@
         advice: makeAdvice(category, title + content),
         comments: [],
         reactions: {},
+        reactedBy: {},
+        ownerId: clientId,
         createdAt: new Intl.DateTimeFormat("ko-KR", {
           dateStyle: "medium",
           timeStyle: "short"
@@ -731,12 +761,23 @@
 
       if (button.dataset.action === "react") {
         const emoji = button.dataset.emoji;
+        post.reactedBy = post.reactedBy || {};
+        post.reactedBy[emoji] = post.reactedBy[emoji] || [];
+        if (post.reactedBy[emoji].includes(clientId)) {
+          showToast("이 반응은 이미 눌렀어.");
+          return;
+        }
+        post.reactedBy[emoji].push(clientId);
         post.reactions[emoji] = (post.reactions[emoji] || 0) + 1;
         savePosts();
         renderBoard();
       }
 
       if (button.dataset.action === "delete") {
+        if (post.ownerId !== clientId) {
+          showToast("내가 올린 고민만 삭제할 수 있어.");
+          return;
+        }
         const ok = confirm("이 고민을 삭제할까?");
         if (!ok) return;
         posts = posts.filter((item) => item.id !== post.id);
