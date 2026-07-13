@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: maumtalk-board
+    runtime: node
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false

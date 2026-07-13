@@ -609,7 +609,6 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script>
-    const STORAGE_KEY = "mindTalkPosts.v1";
     const CLIENT_KEY = "mindTalkClientId.v1";
     const NICKNAME_KEY = "mindTalkNickname.v1";
     const ADMIN_NICKNAME = "admin";
@@ -655,7 +654,7 @@
       ]
     };
 
-    let posts = loadPosts();
+    let posts = [];
     const clientId = getClientId();
     let nickname = getNickname();
     let activeFilter = "전체";
@@ -667,18 +666,6 @@
     const nicknameInput = document.querySelector("#nicknameInput");
     const saveNicknameButton = document.querySelector("#saveNickname");
     const resetPostsButton = document.querySelector("#resetPosts");
-
-    function loadPosts() {
-      try {
-        return JSON.parse(localStorage.getItem(STORAGE_KEY)) || [];
-      } catch (error) {
-        return [];
-      }
-    }
-
-    function savePosts() {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(posts));
-    }
 
     function getClientId() {
       let value = localStorage.getItem(CLIENT_KEY);
@@ -732,6 +719,36 @@
       return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
     }
 
+    async function apiRequest(url, options = {}) {
+      const response = await fetch(url, {
+        headers: { "Content-Type": "application/json" },
+        ...options
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.error || "요청을 처리하지 못했어.");
+      }
+      return data;
+    }
+
+    async function loadPostsFromServer() {
+      try {
+        posts = await apiRequest("/api/posts");
+        renderBoard();
+      } catch (error) {
+        showToast(error.message);
+      }
+    }
+
+    function formatDate(value) {
+      const date = new Date(value);
+      if (Number.isNaN(date.getTime())) return String(value || "");
+      return new Intl.DateTimeFormat("ko-KR", {
+        dateStyle: "medium",
+        timeStyle: "short"
+      }).format(date);
+    }
+
     function renderFilters() {
       filters.innerHTML = categories.map((category) => `
         <button class="chip ${category === activeFilter ? "active" : ""}" type="button" data-filter="${category}">
@@ -777,7 +794,7 @@
           <article class="post" style="--accent: ${meta.color}">
             <div class="post-top">
               <span class="tag">${meta.icon} ${escapeHTML(post.category)}</span>
-              <span class="date">${escapeHTML(author)} · ${escapeHTML(post.createdAt)}</span>
+              <span class="date">${escapeHTML(author)} · ${escapeHTML(formatDate(post.createdAt))}</span>
             </div>
             <div class="post-body">
               <h3 class="post-title">${escapeHTML(post.title)}</h3>
@@ -800,7 +817,7 @@
       }).join("");
     }
 
-    form.addEventListener("submit", (event) => {
+    form.addEventListener("submit", async (event) => {
       event.preventDefault();
       const category = document.querySelector("#category").value;
       const title = document.querySelector("#title").value.trim();
@@ -812,29 +829,25 @@
         return;
       }
 
-      const post = {
-        id: createId(),
-        category,
-        title,
-        content,
-        nickname: nickname.trim(),
-        advice: makeAdvice(category, title + content),
-        comments: [],
-        reactions: {},
-        reactedBy: {},
-        ownerId: clientId,
-        createdAt: new Intl.DateTimeFormat("ko-KR", {
-          dateStyle: "medium",
-          timeStyle: "short"
-        }).format(new Date())
-      };
-
-      posts = [post, ...posts];
-      savePosts();
-      form.reset();
-      activeFilter = "전체";
-      renderBoard();
-      showToast("고민이 올라갔어. 혼자 들고 있지 않아도 돼!");
+      try {
+        await apiRequest("/api/posts", {
+          method: "POST",
+          body: JSON.stringify({
+            category,
+            title,
+            content,
+            nickname: nickname.trim(),
+            advice: makeAdvice(category, title + content),
+            ownerId: clientId
+          })
+        });
+        form.reset();
+        activeFilter = "전체";
+        await loadPostsFromServer();
+        showToast("고민이 올라갔어. 모두가 같이 볼 수 있어!");
+      } catch (error) {
+        showToast(error.message);
+      }
     });
 
     filters.addEventListener("click", (event) => {
@@ -864,20 +877,26 @@
       }
     });
 
-    resetPostsButton.addEventListener("click", () => {
+    resetPostsButton.addEventListener("click", async () => {
       if (!isAdmin()) {
         showToast("관리자만 전체 초기화할 수 있어.");
         return;
       }
       const ok = confirm("누적된 모든 고민과 댓글, 반응을 초기화할까?");
       if (!ok) return;
-      posts = [];
-      savePosts();
-      renderBoard();
-      showToast("전체 글을 초기화했어.");
+      try {
+        await apiRequest("/api/posts", {
+          method: "DELETE",
+          body: JSON.stringify({ nickname })
+        });
+        await loadPostsFromServer();
+        showToast("전체 글을 초기화했어.");
+      } catch (error) {
+        showToast(error.message);
+      }
     });
 
-    board.addEventListener("click", (event) => {
+    board.addEventListener("click", async (event) => {
       const button = event.target.closest("[data-action]");
       if (!button) return;
 
@@ -886,16 +905,15 @@
 
       if (button.dataset.action === "react") {
         const emoji = button.dataset.emoji;
-        post.reactedBy = post.reactedBy || {};
-        post.reactedBy[emoji] = post.reactedBy[emoji] || [];
-        if (post.reactedBy[emoji].includes(clientId)) {
-          showToast("이 반응은 이미 눌렀어.");
-          return;
+        try {
+          await apiRequest(`/api/posts/${encodeURIComponent(post.id)}/reactions`, {
+            method: "POST",
+            body: JSON.stringify({ emoji, clientId })
+          });
+          await loadPostsFromServer();
+        } catch (error) {
+          showToast(error.message);
         }
-        post.reactedBy[emoji].push(clientId);
-        post.reactions[emoji] = (post.reactions[emoji] || 0) + 1;
-        savePosts();
-        renderBoard();
       }
 
       if (button.dataset.action === "delete") {
@@ -905,14 +923,20 @@
         }
         const ok = confirm("이 고민을 삭제할까?");
         if (!ok) return;
-        posts = posts.filter((item) => item.id !== post.id);
-        savePosts();
-        renderBoard();
-        showToast("게시글을 삭제했어.");
+        try {
+          await apiRequest(`/api/posts/${encodeURIComponent(post.id)}`, {
+            method: "DELETE",
+            body: JSON.stringify({ nickname, ownerId: clientId })
+          });
+          await loadPostsFromServer();
+          showToast("게시글을 삭제했어.");
+        } catch (error) {
+          showToast(error.message);
+        }
       }
     });
 
-    board.addEventListener("submit", (event) => {
+    board.addEventListener("submit", async (event) => {
       const commentForm = event.target.closest("[data-action='comment']");
       if (!commentForm) return;
       event.preventDefault();
@@ -922,14 +946,20 @@
       const value = input.value.trim();
       if (!post || !value) return;
 
-      post.comments.push(value);
-      savePosts();
-      renderBoard();
-      showToast("응원 댓글이 추가됐어!");
+      try {
+        await apiRequest(`/api/posts/${encodeURIComponent(post.id)}/comments`, {
+          method: "POST",
+          body: JSON.stringify({ comment: value })
+        });
+        await loadPostsFromServer();
+        showToast("응원 댓글이 추가됐어!");
+      } catch (error) {
+        showToast(error.message);
+      }
     });
 
     updateUserMode();
-    renderBoard();
+    loadPostsFromServer();
   </script>
 </body>
 </html>
